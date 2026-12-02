@@ -2,6 +2,79 @@ import { playerSteps } from './enum-player-status.mjs';
 import { screenMainMenuComponent } from './components/screen__main-menu.mjs';
 import { screenMusicPlayerComponent } from './components/screen__music-player.mjs';
 
+const SPOTIFY_CLIENT_ID = '46949c7e28fa4626b444afd10323927c';
+const SPOTIFY_REDIRECT_URI = 'https://patopitaluga.github.io/usb-mp3-player-retro-ui/';
+const SPOTIFY_SCOPES = 'streaming user-read-email user-read-private';
+const SPOTIFY_VERIFIER_KEY = 'spotify_pkce_verifier';
+const SPOTIFY_STATE_KEY = 'spotify_auth_state';
+
+const toBase64Url = (bytes) => btoa(String.fromCharCode(...bytes))
+  .replace(/\+/g, '-')
+  .replace(/\//g, '_')
+  .replace(/=+$/, '');
+
+const createRandomString = (length) => {
+  const bytes = new Uint8Array(length);
+  window.crypto.getRandomValues(bytes);
+  return toBase64Url(bytes);
+};
+
+const startSpotifyAuthorization = async () => {
+  const verifier = createRandomString(64);
+  const state = createRandomString(16);
+  const challengeBytes = await window.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(verifier),
+  );
+  const challenge = toBase64Url(new Uint8Array(challengeBytes));
+
+  sessionStorage.setItem(SPOTIFY_VERIFIER_KEY, verifier);
+  sessionStorage.setItem(SPOTIFY_STATE_KEY, state);
+
+  const authorizationUrl = new URL('https://accounts.spotify.com/authorize');
+  authorizationUrl.search = new URLSearchParams({
+    client_id: SPOTIFY_CLIENT_ID,
+    redirect_uri: SPOTIFY_REDIRECT_URI,
+    response_type: 'code',
+    scope: SPOTIFY_SCOPES,
+    code_challenge_method: 'S256',
+    code_challenge: challenge,
+    state,
+  }).toString();
+
+  window.location.assign(authorizationUrl);
+};
+
+const exchangeSpotifyCode = async (code, returnedState) => {
+  const expectedState = sessionStorage.getItem(SPOTIFY_STATE_KEY);
+  const verifier = sessionStorage.getItem(SPOTIFY_VERIFIER_KEY);
+  sessionStorage.removeItem(SPOTIFY_STATE_KEY);
+  sessionStorage.removeItem(SPOTIFY_VERIFIER_KEY);
+
+  if (!expectedState || returnedState !== expectedState || !verifier) {
+    throw new Error('Spotify authorization state validation failed. Please authorize again.');
+  }
+
+  const response = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: SPOTIFY_CLIENT_ID,
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: SPOTIFY_REDIRECT_URI,
+      code_verifier: verifier,
+    }),
+  });
+  const tokenData = await response.json();
+
+  if (!response.ok) {
+    throw new Error(tokenData.error_description || 'Spotify token exchange failed.');
+  }
+
+  window.spotifyToken = tokenData.access_token;
+};
+
 if (screen.lockOrientation)
   screen.lockOrientation('portrait');
 
@@ -30,18 +103,38 @@ const Mp3player = {
       vdSpotifyToken: '',
     }
   },
-  mounted: function() {
+  mounted: async function() {
     /* this.vdAudioElement.preload = 'auto';
     const srcElement = document.createElement('source');
     srcElement.src = 'pato-improvisacion-guitarra.mp3';
     this.vdAudioElement.appendChild(srcElement);
     this.vdAudioElement.load(); */
 
-    if (window.location.href.indexOf('#access_token=')) {
-      let sptfyToken = window.location.href.substr(window.location.href.indexOf('#access_token=') + 14);
-      sptfyToken = sptfyToken.substr(0, sptfyToken.indexOf('&'));
-      window.spotifyToken = sptfyToken;
-      this.vdSpotifyToken = sptfyToken;
+    const authLink = document.getElementById('spotify-auth-link');
+    authLink?.addEventListener('click', async (event) => {
+      event.preventDefault();
+      try {
+        await startSpotifyAuthorization();
+      } catch (error) {
+        console.error('Could not start Spotify authorization:', error);
+      }
+    });
+
+    const callbackParams = new URLSearchParams(window.location.search);
+    const authorizationCode = callbackParams.get('code');
+    if (authorizationCode) {
+      try {
+        await exchangeSpotifyCode(authorizationCode, callbackParams.get('state'));
+        this.vdSpotifyToken = window.spotifyToken;
+        window.initializeSpotifyPlayer();
+      } catch (error) {
+        console.error('Spotify authorization failed:', error);
+      } finally {
+        window.history.replaceState(null, document.title, `${window.location.pathname}${window.location.hash}`);
+      }
+    } else if (callbackParams.has('error')) {
+      console.error('Spotify authorization failed:', callbackParams.get('error'));
+      window.history.replaceState(null, document.title, `${window.location.pathname}${window.location.hash}`);
     }
 
     /**
