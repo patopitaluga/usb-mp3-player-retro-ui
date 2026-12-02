@@ -177,8 +177,9 @@
 
     <div style="display: block; width: 100%; text-align: center;margin-top: 50px;" v-cloak>
       <a
+        id="spotify-auth-link"
         v-if="!vdSpotifyToken"
-        href="https://accounts.spotify.com/authorize?client_id=46949c7e28fa4626b444afd10323927c&redirect_uri=https%3A%2F%2Fpatopitaluga.github.io%2Fusb-mp3-player-retro-ui%2F&response_type=token&scope=streaming%20user-read-email%20user-read-private"
+        href="#"
         style="color: #30444b"
       >Authorize Spotify</a>
     </div>
@@ -194,16 +195,16 @@
 <script>
 window.spotifyToken = '';
 window.spotifyDeviceId = '';
-window.onSpotifyWebPlaybackSDKReady = () => {
+window.spotifySdkReady = false;
+window.spotifyPlayer = null;
+window.initializeSpotifyPlayer = () => {
+  if (!window.spotifySdkReady || !window.spotifyToken || window.spotifyPlayer) return;
+
   const player = new Spotify.Player({
     name: 'Web Playback SDK Quick Start Player',
-    getOAuthToken:
-      /**
-       *
-       */
-      (_cb) => {
-        _cb(window.spotifyToken);
-      }
+    getOAuthToken: (_cb) => {
+      _cb(window.spotifyToken);
+    }
   });
 
   // Error handling
@@ -217,7 +218,6 @@ window.onSpotifyWebPlaybackSDKReady = () => {
 
   // Ready
   player.addListener('ready', ({ device_id }) => {
-    // console.log('Ready with Device ID', deviceId);
     window.spotifyDeviceId = device_id;
   });
 
@@ -226,8 +226,12 @@ window.onSpotifyWebPlaybackSDKReady = () => {
     console.log('Device ID has gone offline', device_id);
   });
 
-  // Connect to the player!
+  window.spotifyPlayer = player;
   player.connect();
+};
+window.onSpotifyWebPlaybackSDKReady = () => {
+  window.spotifySdkReady = true;
+  window.initializeSpotifyPlayer();
 };
 </script>
 <script
